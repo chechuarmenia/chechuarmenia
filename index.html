@@ -339,7 +339,7 @@ function draw(){const total=entries.reduce((sum,x)=>sum+(x.type==='in'?1:-1)*Num
 el('finRows').innerHTML=renderFinanceYears(arr.filter(x=>!isPersonal(x)),false);
 el('finPersonalRows').innerHTML=renderPersonalYears(entries.filter(isPersonal));
 const personalNet=entries.filter(isPersonal).reduce((n,x)=>n+signedUsd(x),0);
-el('finPersonalBalance').textContent='Balance personal: '+money(personalNet);
+el('finPersonalBalance').textContent='Balance personal: '+money(Math.abs(personalNet));
 el('finPersonalBalance').className=personalNet<0?'finOut':'finIn';
 }
 const signedUsd=x=>(x.type==='in'?1:-1)*Number(x.amount)/Number(x.rate);
@@ -371,7 +371,7 @@ function renderPersonalYears(items){
  for(const x of items){const year=financeYear(x),month=year==='Sin año'?'Sin mes':x.date.slice(5,7);if(!years.has(year))years.set(year,new Map());if(!years.get(year).has(month))years.get(year).set(month,[]);years.get(year).get(month).push(x)}
  const section=(key,title,rows,body,defaultOpen)=>{
  const net=rows.reduce((n,x)=>n+signedUsd(x),0),open=financeYearOpen.has(key)?financeYearOpen.get(key):defaultOpen;
- return `<details class="fin-year-group" data-fin-year="${escF(key)}" ${open?'open':''}><summary><span class="fin-year-chevron">›</span><strong>${escF(title)}</strong><span class="fin-year-count">${rows.length} movimientos</span><span class="fin-year-balance ${net<0?'finOut':'finIn'}">Balance personal: ${money(net)} USD</span></summary>${body}</details>`;
+ return `<details class="fin-year-group" data-fin-year="${escF(key)}" ${open?'open':''}><summary><span class="fin-year-chevron">›</span><strong>${escF(title)}</strong><span class="fin-year-count">${rows.length} movimientos</span><span class="fin-year-balance ${net<0?'finOut':'finIn'}">Balance personal: ${money(Math.abs(net))} USD</span></summary>${body}</details>`;
  };
  return [...years].sort(([a],[b])=>a==='Sin año'?1:b==='Sin año'?-1:b.localeCompare(a)).map(([year,groups])=>{
  const all=[...groups.values()].flat(),body=[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([month,rows])=>{
