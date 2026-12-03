@@ -193,7 +193,7 @@
 @media(min-width:701px){.budget-overview thead th:nth-child(3),.budget-overview tbody td:nth-child(3){left:227px!important}}
 </style><style>
 .pf-tabs{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0 24px}
-.pf-account-strip{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:12px;overflow-x:auto;padding:2px 2px 14px;margin:8px 0 20px;scroll-snap-type:x proximity}
+.pf-account-strip{display:grid;grid-template-columns:repeat(9,minmax(150px,1fr));gap:12px;overflow-x:auto;padding:2px 2px 14px;margin:8px 0 20px;scroll-snap-type:x proximity}
 .pf-account-card{aspect-ratio:1/1;min-width:150px;border:1px solid #d5dfd6;border-radius:19px;padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;scroll-snap-align:start;color:#254636}
 .pf-account-card>span{font-size:13px;font-weight:850;line-height:1.35;min-height:36px}
 .pf-account-card>strong{font-size:clamp(15px,1.35vw,22px);line-height:1.25;overflow-wrap:anywhere}
@@ -209,28 +209,30 @@ function render(){let content=page==='home'?home():page==='personalFinance'?pers
 
 /* Personal ledger lives in the dashboard's existing account-backed data. */
 const PF_SOURCES=['Chechu tour','Florida','Charlone','JOY','otros'],PF_MONTHS=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'],PF_ACCOUNTS={trust:'INVESTOR TRUST'};
-const PF_PAYMENT_ACCOUNTS=[{id:'cash',name:'CASH',color:'#e3eee6'},{id:'prex',name:'PREX',color:'#eee5f5'},{id:'n26',name:'N26',color:'#f7eadc'},{id:'converse-usd',name:'Converse Bank USD',color:'#e0eeeb',currency:'USD'},{id:'converse-amd',name:'Converse Bank AMD',color:'#f2e3e8',currency:'AMD'},{id:'santander-ars',name:'Santander RIO Pesos',color:'#f4e5dc',currency:'ARS'},{id:'santander-usd',name:'Santander RIO USD',color:'#e8ebd8',currency:'USD'}];
+const PF_PAYMENT_ACCOUNTS=[{id:'cash-amd',name:'CASH DRAMS',color:'#e3eee6',currency:'AMD'},{id:'cash-usd',name:'CASH USD',color:'#e3eee6',currency:'USD'},{id:'cash-eur',name:'CASH EURO',color:'#e3eee6',currency:'EUR'},{id:'prex',name:'PREX',color:'#eee5f5',currency:'USD'},{id:'n26',name:'N26',color:'#f7eadc',currency:'EUR'},{id:'converse-usd',name:'Converse Bank USD',color:'#e0eeeb',currency:'USD'},{id:'converse-amd',name:'Converse Bank AMD',color:'#f2e3e8',currency:'AMD'},{id:'santander-ars',name:'Santander RIO Pesos',color:'#f4e5dc',currency:'ARS'},{id:'santander-usd',name:'Santander RIO USD',color:'#e8ebd8',currency:'USD'}];
 let pfTab='general';
 let pfEditor=null,pfFxRequest=0;const pfOpen=new Map();
 const pfToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const pfState=()=>data.personalFinance||{transactions:[],savings:[],notes:{}};
-const pfPaymentAccount=x=>PF_PAYMENT_ACCOUNTS.find(a=>a.id===x.paymentAccount)||PF_PAYMENT_ACCOUNTS.find(a=>a.name.toLowerCase()===String(x.method||'').trim().toLowerCase());
-const pfRows=scope=>scope==='main'?[...(pfState().transactions||[]),...(pfState().savings||[]).filter(x=>x.account==='cash'&&!(pfState().transactions||[]).some(t=>t.id===x.id)).map(x=>({...x,paymentAccount:'cash',legacyCash:true}))]:(pfState().savings||[]).filter(x=>x.account===scope);
+const pfPaymentAccount=x=>{const cash=x.paymentAccount==='cash'||String(x.method||'').trim().toLowerCase()==='cash';const id=cash?(x.currency==='AMD'?'cash-amd':x.currency==='EUR'?'cash-eur':'cash-usd'):x.paymentAccount;return PF_PAYMENT_ACCOUNTS.find(a=>a.id===id)||PF_PAYMENT_ACCOUNTS.find(a=>a.name.toLowerCase()===String(x.method||'').trim().toLowerCase())};
+const pfRows=scope=>scope==='main'?[...(pfState().transactions||[]),...(pfState().savings||[]).filter(x=>x.account==='cash'&&!(pfState().transactions||[]).some(t=>t.id===x.id)).map(x=>({...x,paymentAccount:'cash-usd',legacyCash:true}))]:(pfState().savings||[]).filter(x=>x.account===scope);
 function pfMigrateCash(state){
- for(const x of state.savings.filter(x=>x.account==='cash'))if(!state.transactions.some(t=>t.id===x.id)){const record={...x,paymentAccount:'cash'};delete record.account;state.transactions.push(record)}
+ for(const x of state.savings.filter(x=>x.account==='cash'))if(!state.transactions.some(t=>t.id===x.id)){const record={...x,paymentAccount:'cash-usd'};delete record.account;state.transactions.push(record)}
  state.savings=state.savings.filter(x=>x.account!=='cash');
 }
 function pfAccountBalances(){
  const rows=pfRows('main');
  return PF_PAYMENT_ACCOUNTS.map(account=>{
  const opening=pfState().openingBalances?.[account.id],configured=opening&&Number.isFinite(Number(opening.amount))&&Number(opening.rate)>0;
- const movementNet=pfNet(rows.filter(x=>pfPaymentAccount(x)?.id===account.id));
- return {...account,configured:!!configured,movementNet,value:configured?Number(opening.amount)/Number(opening.rate)+movementNet:null};
+ const movements=rows.filter(x=>pfPaymentAccount(x)?.id===account.id&&!(opening?.excludedTransactionIds||[]).includes(x.id)),movementNet=pfNet(movements);
+ const nativeNet=movements.reduce((n,x)=>n+(x.type==='in'?1:-1)*(x.currency===account.currency?Number(x.amount):Number(x.amount)/Number(x.rate)*(Number(opening?.rate)||1)),0);
+ return {...account,configured:!!configured,movementNet,nativeAmount:configured?Number(opening.amount)+nativeNet:null,opening,value:configured?Number(opening.amount)/Number(opening.rate)+movementNet:null};
  });
 }
 function pfAccountCards(){
- return '<div class="pf-account-strip" aria-label="Cuentas personales">'+pfAccountBalances().map(account=>'<article class="pf-account-card" style="background:'+account.color+'"'+(account.id==='cash'&&pfState().notes?.cash?' title="'+esc(pfState().notes.cash)+'"':'')+'><span>'+esc(account.name)+'</span><strong>'+(account.configured?pfMoney(account.value):'Saldo pendiente')+'</strong><small>'+(account.configured?'Equivalente en USD':account.movementNet?'Movimientos: '+pfMoney(account.movementNet):'Por cargar saldo inicial')+'</small></article>').join('')+'</div>';
+ return '<div class="pf-account-strip" aria-label="Cuentas personales">'+pfAccountBalances().map(account=>'<article class="pf-account-card" style="background:'+account.color+'" title="'+esc((account.id.startsWith('cash-')&&pfState().notes?.cash?pfState().notes.cash+' · ':'')+(account.opening?.rateDate?'Cotización: '+formatDMY(account.opening.rateDate)+' · '+(account.opening.rateSource||'USD'):''))+'"><span>'+esc(account.name)+'</span><strong>'+(account.configured?esc(account.currency+' '+Number(account.nativeAmount).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})):'Saldo pendiente')+'</strong><small>'+(account.configured?pfMoney(account.value):account.movementNet?'Movimientos: '+pfMoney(account.movementNet):'Por cargar saldo inicial')+'</small></article>').join('')+'</div>';
 }
+
 const pfMoney=n=>'USD '+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const pfSigned=x=>(x.type==='in'?1:-1)*Number(x.amount)/Number(x.rate);
 const pfNet=rows=>rows.reduce((n,x)=>n+pfSigned(x),0);
