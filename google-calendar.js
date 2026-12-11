@@ -5,7 +5,8 @@
  // OAuth "Web application" client ID from Google Cloud. It is public by design (not a secret).
  const CLIENT_ID='863615336559-vdsvccnv5oio1jc7mc6ljvgu9crsgu0u.apps.googleusercontent.com';
  const KEY='chechu_creative_dashboard_v1';
- const SCOPES='https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly';
+ const SCOPES='https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly';
+ const EVENTS_KEY='chechu_gcal_events_v1'; // per-device cache of Google events, never uploaded
  const API='https://www.googleapis.com/calendar/v3';
  const PREFIX='ch';
  const IG_STATES={empty:'Empty Day',pending:'pendiente de hacer',editing:'terminar en Canva/Inshot',draft:'en borradores IG',scheduled:'Programado en IG'};
@@ -85,10 +86,11 @@
   }
  }
  async function findCalendars(){
-  const found={};let page='';
-  do{const r=await api('GET','/users/me/calendarList?maxResults=250&minAccessRole=owner'+(page?'&pageToken='+encodeURIComponent(page):''));
-   for(const c of r.items||[]){const def=CALENDARS.find(d=>d.summary===c.summary);if(def&&!found[def.key])found[def.key]=c.id}
+  const found={},others=[];let page='';
+  do{const r=await api('GET','/users/me/calendarList?maxResults=250'+(page?'&pageToken='+encodeURIComponent(page):''));
+   for(const c of r.items||[]){const def=CALENDARS.find(d=>d.summary===c.summary);if(def){if(!found[def.key]&&c.accessRole==='owner')found[def.key]=c.id}else if(c.selected||c.primary)others.push({id:c.id,name:c.summaryOverride||c.summary||'',color:c.backgroundColor||'#9aa7b5'})}
    page=r.nextPageToken||''}while(page);
+  findCalendars.others=others;
   for(const def of CALENDARS)if(!found[def.key]){const c=await api('POST','/calendars',{summary:def.summary,description:def.description,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});found[def.key]=c.id}
   return found;
  }
@@ -114,6 +116,28 @@
   return stats;
  }
 
+ const localISO=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+ async function readGoogleEvents(calendars){
+  const now=new Date(),from=new Date(now.getFullYear(),now.getMonth()-3,1),to=new Date(now.getFullYear()+1,now.getMonth()+1,1),list=[];
+  for(const cal of calendars){
+   let page='';
+   do{const r=await api('GET','/calendars/'+encodeURIComponent(cal.id)+'/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin='+encodeURIComponent(from.toISOString())+'&timeMax='+encodeURIComponent(to.toISOString())+'&fields=nextPageToken,items(status,summary,start,end)'+(page?'&pageToken='+encodeURIComponent(page):''),null,[403,404]);
+    if(r?.status)break;
+    for(const e of r.items||[]){
+     if(e.status==='cancelled')continue;
+     const title=String(e.summary||'(sin título)').slice(0,200);
+     if(e.start?.date){let d=new Date(e.start.date+'T12:00:00');const end=new Date((e.end?.date||e.start.date)+'T12:00:00');let n=0;do{list.push({date:localISO(d),title,cal:cal.name,color:cal.color});d.setDate(d.getDate()+1)}while(d<end&&++n<62)}
+     else if(e.start?.dateTime){const d=new Date(e.start.dateTime);list.push({date:localISO(d),time:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'),title,cal:cal.name,color:cal.color})}
+    }
+    page=r.nextPageToken||''}while(page);
+  }
+  list.sort((a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||'')));
+  try{window.dashboardStore.setItem(EVENTS_KEY,JSON.stringify({savedAt:Date.now(),events:list}))}catch{}
+  document.dispatchEvent(new Event('dashboard-gcal-updated'));
+  return list.length;
+ }
+ function googleEventsOn(date){try{return (JSON.parse(window.dashboardStore.getItem(EVENTS_KEY))?.events||[]).filter(e=>e.date===date)}catch{return []}}
+
  function setStatus(text){lastStatus=text;document.querySelectorAll('[data-gcal-status]').forEach(el=>el.textContent=text)}
  async function run(button){
   if(busy)return;
@@ -130,16 +154,18 @@
     const s=await syncCalendar(ids[def.key],wanted[def.key],()=>setStatus('Sincronizando '+def.summary+'… ('+(++done)+' cambios)'));
     total.added+=s.added;total.updated+=s.updated;total.removed+=s.removed;
    }
+   setStatus('Trayendo los eventos de tu Google Calendar…');
+   const read=await readGoogleEvents(findCalendars.others||[]);
    const now=new Date(),when=[now.getDate(),now.getMonth()+1].map(n=>String(n).padStart(2,'0')).join('/')+'/'+now.getFullYear();
-   const msg='Listo. Última sincronización: '+when+' '+now.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+'. '+(total.added+total.updated+total.removed?total.added+' nuevos, '+total.updated+' actualizados, '+total.removed+' quitados.':'Google ya estaba al día.');
+   const msg='Listo. Última sincronización: '+when+' '+now.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+'. '+(total.added+total.updated+total.removed?total.added+' nuevos, '+total.updated+' actualizados, '+total.removed+' quitados.':'Google ya estaba al día.')+' '+read+' eventos de Google en el calendario.';
    setStatus(msg);try{localStorage.setItem('chechu_gcal_last_sync',msg)}catch{}
   }catch(e){setStatus(e?.message||'No se pudo sincronizar. Tus datos del dashboard no cambiaron.')}
   finally{busy=false;document.querySelectorAll('[data-gcal-sync]').forEach(b=>b.disabled=false)}
  }
 
  window.dashboardGoogleCalendar={
-  panel:()=>`<div class="gcal-sync"><p class="notice">El botón copia a tu Google Calendar tres calendarios separados: <b>CHECHU · Tareas</b> (tareas con fecha), <b>CHECHU · IG Armenia</b> y <b>CHECHU · IG JOY</b> (posteos con fecha). Va en un solo sentido: lo que cambiás acá se copia a Google; lo que agregues a mano en Google no se borra ni vuelve al dashboard.</p><div class="row"><button type="button" class="btn primary" data-gcal-sync${busy?' disabled':''}>Sincronizar con Google</button></div><p class="muted" data-gcal-status role="status">${esc(lastStatus)}</p></div>`,
-  desiredEvents,eventId
+  panel:()=>`<div class="gcal-sync"><p class="notice">El botón hace dos cosas: copia a tu Google Calendar tres calendarios separados (<b>CHECHU · Tareas</b>, <b>CHECHU · IG Armenia</b> y <b>CHECHU · IG JOY</b>) y trae los eventos de tu Google Calendar para verlos en este calendario. Los eventos de Google se ven acá pero se editan en Google.</p><div class="row"><button type="button" class="btn primary" data-gcal-sync${busy?' disabled':''}>Sincronizar con Google</button></div><p class="muted" data-gcal-status role="status">${esc(lastStatus)}</p></div>`,
+  desiredEvents,eventId,googleEventsOn
  };
  document.addEventListener('click',e=>{const b=e.target.closest('[data-gcal-sync]');if(b){e.preventDefault();run(b)}});
  if(CLIENT_ID)document.addEventListener('DOMContentLoaded',()=>loadGis().then(ensureClient).catch(()=>{}));
