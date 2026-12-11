@@ -3,7 +3,7 @@
 (() => {
  'use strict';
  // OAuth "Web application" client ID from Google Cloud. It is public by design (not a secret).
- const CLIENT_ID='';
+ const CLIENT_ID='863615336559-vdsvccnv5oio1jc7mc6ljvgu9crsgu0u.apps.googleusercontent.com';
  const KEY='chechu_creative_dashboard_v1';
  const SCOPES='https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly';
  const API='https://www.googleapis.com/calendar/v3';
